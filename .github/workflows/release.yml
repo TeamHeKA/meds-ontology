@@ -45,19 +45,21 @@ jobs:
           semantic-release version
         continue-on-error: false
 
-      # 6️⃣ Extract the new version
+      # 6️⃣ Extract the new version. semantic-release tags HEAD only when it makes a
+      #    release; without a tag, VERSION stays empty and the steps below are skipped
+      #    (an "exit 0" here would end only this step, not the job).
       - name: Get new version
         id: get_version
         run: |
-          VERSION=$(semantic-release version --print)
-          if [ -z "$VERSION" ]; then
-            echo "No new release created. Exiting."
-            exit 0
+          if TAG=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+            echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          else
+            echo "No new release created."
           fi
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
 
       # 7️⃣ Update owl:versionInfo in ontology
       - name: Update ontology version
+        if: env.VERSION != ''
         run: |
           python - <<EOF
           from rdflib import Graph, URIRef, Literal
@@ -89,25 +91,32 @@ jobs:
 
       # 8️⃣ Generate Widoco docs
       - name: Install Widoco
+        if: env.VERSION != ''
         run: |
           wget https://github.com/dgarijo/Widoco/releases/download/v1.4.25/widoco-1.4.25-jar-with-dependencies_JDK-11.jar -O widoco.jar
 
+      # The documentation of each release is published twice: in docs/ (the latest
+      # version, at /meds-ontology/) and in docs/<version>/ (kept, so that the
+      # owl:versionIRI /meds-ontology/<version> keeps resolving after later releases).
       - name: Generate docs with Widoco
+        if: env.VERSION != ''
         run: |
           java -jar widoco.jar \
               -ontFile ./ontology/meds.owl \
-              -outFolder ./docs \
+              -outFolder ./widoco-out \
               -webVowl \
               -rewriteAll \
               -oops \
               -includeImportedOntologies
-
-      - name: Rename index-en.html to index.html
-        run: |
-          mv docs/index-en.html docs/index.html
+          mv widoco-out/index-en.html widoco-out/index.html
+          cp -r widoco-out/. docs/
+          mkdir -p "docs/${VERSION}"
+          cp -r widoco-out/. "docs/${VERSION}/"
+          rm -rf widoco-out
 
       # 9️⃣ Commit updated ontology and docs (optional, for GitHub Pages)
       - name: Commit and push changes
+        if: env.VERSION != ''
         run: |
           git add ontology/meds.owl docs/
           git commit -m "chore(release): update ontology version to ${{ env.VERSION }} and regenerate docs" || echo "No changes to commit"
@@ -117,6 +126,7 @@ jobs:
 
       # 🔟 Create release with ontology assets
       - name: Upload ontology files to release
+        if: env.VERSION != ''
         uses: ncipollo/release-action@v1
         with:
             tag: v${{ env.VERSION }}
